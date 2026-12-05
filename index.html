@@ -61,7 +61,12 @@ button:disabled{opacity:.45;cursor:default}
 .empty p{margin:0 0 10px;color:var(--inkm)}
 .empty .lbl{font:italic 15px Georgia,serif}
 .drop{outline:3px dashed var(--roseF);outline-offset:-10px}
-.msg{position:sticky;top:8px;margin:8px auto 0;width:max-content;max-width:90%;background:var(--ink);color:#fff;padding:6px 16px;border-radius:99px;font-size:15px;z-index:3;display:none}
+.msg{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:min(90vw,720px);background:var(--ink);color:#fff;padding:8px 18px;border-radius:99px;font-size:15px;z-index:66;display:none;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.4);text-align:center}
+.flow .stand{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.flow #osmd{position:relative;width:max-content;min-width:100%;padding:4px 0}
+.flow #osmd svg{max-width:none}
+.clefcol{position:absolute;left:0;overflow:hidden;background:var(--sheet);z-index:2;pointer-events:none;box-shadow:8px 0 10px -8px rgba(15,33,71,.45);border-right:1px solid #eadfcb}
+.clefcol svg{max-width:none!important}
 .msg.show{display:block}
 .pager{position:sticky;bottom:10px;display:none;justify-content:flex-end;gap:8px;padding:0 12px 4px;pointer-events:none}
 .pager button{pointer-events:auto;background:var(--ink);border-color:var(--ink)}
@@ -234,7 +239,7 @@ button:disabled{opacity:.45;cursor:default}
     <div class="grp">
       <button id="restart">Restart</button><button id="back">Back</button><button id="go" class="primary">Start</button><button id="step">Step</button><button id="lastres" hidden>Report</button>
     </div>
-    <div class="grp"><button id="zout" aria-label="Smaller">A−</button><button id="zin" aria-label="Bigger">A+</button><button id="focus">Focus</button><button id="fs">Full screen</button></div>
+    <div class="grp"><button id="zout" aria-label="Smaller">A−</button><button id="zin" aria-label="Bigger">A+</button><button id="focus">Focus</button><button id="fs">Full screen</button><button id="flowbtn">Page view</button></div>
     <div class="stats" aria-live="polite"><span class="next" id="next"></span><span class="ok"><b id="sok">0</b> correct</span><span class="bad"><b id="sbad">0</b> missed</span><span><b id="sprog">–</b></span></div>
   </div>
 
@@ -276,6 +281,18 @@ button:disabled{opacity:.45;cursor:default}
   </div>
   <p class="xdesc" id="xdesc"></p>
   <button id="xgo" class="primary">Load exercise</button>
+  <h3>Reading drill (endless)</h3>
+  <div class="form">
+    <label>Staves<select id="dclef"><option value="both">Both clefs</option><option value="G">Treble only</option><option value="F">Bass only</option></select></label>
+    <label>Notes<select id="dtex"><option value="single">One at a time</option><option value="together">Both hands together</option></select></label>
+    <label>Range<select id="drange"><option value="staff">On the staff</option><option value="ledger">With ledger lines</option></select></label>
+    <label>Sharps and flats<select id="dacc"><option value="0">None</option><option value="0.2" selected>Some</option><option value="0.45">Lots</option></select></label>
+    <label>Key<select id="dkey"><option value="c">C major (none)</option><option value="sel">Key chosen above</option><option value="rand">New random key each page</option></select></label>
+    <label>Note length<select id="dlen"><option value="24">Half notes</option><option value="12" selected>Quarter notes</option><option value="6">8th notes</option></select></label>
+  </div>
+  <p class="xdesc">Random notes forever. In <b>Wait for me</b> it waits until you find each note and shows your average time per note. In <b>Test at tempo</b> the notes keep coming at your BPM; new bars appear after a 4-beat count-in.</p>
+  <button id="dgo" class="primary">Start reading drill</button>
+
   <h3>Test settings</h3>
   <div class="tset">
     <label>Tempo ladder<select id="tstep"><option value="0">Off</option><option value="2">+2 BPM</option><option value="4" selected>+4 BPM</option><option value="8">+8 BPM</option></select></label>
@@ -806,6 +823,7 @@ function say(t,ms=2600){const m=$('#msg');m.textContent=t;m.classList.add('show'
 function paintStats(){
   $('#sok').textContent=stats.ok;$('#sbad').textContent=stats.bad;
   if(!ready){$('#sprog').textContent='–';return}
+  if(cur?.drill){const r=DRILL.rt.slice(-30);$('#sprog').textContent=mode==='wait'&&r.length?(mean(r)/1000).toFixed(1)+' s per note':'Endless';return}
   const it=osmd.cursor.Iterator,n=osmd.Sheet.SourceMeasures.length;
   $('#sprog').textContent=it.EndReached?'End':`Bar ${Math.min(n,it.CurrentMeasureIndex+1)} / ${n}`;
 }
@@ -836,27 +854,29 @@ function nextDelta(pos){
 function arrive(){
   clearTimeout(timer);
   if(!ready)return;
-  if(osmd.cursor.Iterator.EndReached){finish();return}
+  if(osmd.cursor.Iterator.EndReached){if(cur?.drill&&mode==='wait'){loadDrill(false);return}finish();return}
   const pos=readPos();
   if(mode==='wait'){
-    playAuto(pos.other);targets=new Set(pos.mine.map(x=>x.m));hit.clear();paintTargets();
+    playAuto(pos.other);targets=new Set(pos.mine.map(x=>x.m));hit.clear();paintTargets();DRILL.t=now();
     if(!targets.size)timer=setTimeout(advance,nextDelta(pos)*W()*1000);
   }
   paintStats();follow();
 }
 function follow(){
   const el=osmd?.cursor?.cursorElement;if(!el)return;
+  if(flow){const x=parseFloat(el.style.left)||0,cw=$('#clefcol')?.offsetWidth||0,vw=st.clientWidth,sl=st.scrollLeft;
+    if(x<sl+cw+8||x>sl+vw*.62)st.scrollTo({left:Math.max(0,x-cw-vw*.12),behavior:'smooth'});return}
   const sr=st.getBoundingClientRect(),er=el.getBoundingClientRect(),top=er.top-sr.top+st.scrollTop;
   if(er.top<sr.top+4||er.bottom>sr.bottom-st.clientHeight*.15)st.scrollTo({top:Math.max(0,top-st.clientHeight*.12),behavior:'smooth'});
 }
-let lastW=0,rz;
-new ResizeObserver(()=>{clearTimeout(rz);rz=setTimeout(()=>{const w=$('#osmd').clientWidth;if(ready&&!$('#osmd').hidden&&w&&Math.abs(w-lastW)>4){lastW=w;osmd.render();osmd.cursor.show();osmd.cursor.update();follow()}},200)}).observe(document.querySelector('#stand'));
+let lastW=0,lastH=0,rz;
+new ResizeObserver(()=>{clearTimeout(rz);rz=setTimeout(()=>{const w=st.clientWidth,h=st.clientHeight;if(ready&&!$('#osmd').hidden&&w&&(Math.abs(w-lastW)>4||(flow&&Math.abs(h-lastH)>4)))paint()},200)}).observe(document.querySelector('#stand'));
 function advance(){if(!ready)return;osmd.cursor.next();arrive()}
 function judge(m){
   if(!ready||mode!=='wait')return;
   if(targets.has(m)){
     if(!hit.has(m)){hit.add(m);stats.ok++;paintTargets();paintStats()}
-    if(hit.size===targets.size){clearTimeout(timer);setTimeout(advance,40)}
+    if(hit.size===targets.size){if(cur?.drill)DRILL.rt.push(now()-DRILL.t);clearTimeout(timer);setTimeout(advance,40)}
   }else if(targets.size){stats.bad++;flash(m,'bad');paintStats()}
 }
 function step(){
@@ -876,7 +896,7 @@ function start(){
   running=true;setGo('Stop');step();
 }
 function setGo(t){$('#go').textContent=t;$('#fgo').textContent=t}
-function stop(){running=false;clearTimeout(timer);if(E.on)engineStop();setGo('Start');if(mode!=='wait'){targets.clear();paintTargets()}}
+function stop(){running=false;clearTimeout(timer);if(E.on){engineStop();if(cur?.drill&&stats.ok+stats.bad)say(`Reading drill: ${stats.ok} notes read, ${stats.bad} missed (${Math.round(100*stats.ok/(stats.ok+stats.bad))}%).`,6000)}setGo('Start');if(mode!=='wait'){targets.clear();paintTargets()}}
 function finish(){
   stop();targets.clear();paintTargets();paintStats();
   say(`Finished: ${stats.ok} correct, ${stats.bad} missed. Press Restart to go again.`,0);
@@ -905,7 +925,7 @@ function scoreTimeline(){
     it.moveToNext()}
   return [...out.values()].sort((a,b)=>a.t-b.t||a.m-b.m);
 }
-function engineStart(){
+function engineStart(keep){
   stop();osmd.cursor.reset();
   const tl=cur?.timeline||scoreTimeline();if(!tl.length){say('Nothing to play in this score.');return}
   const bpm=Math.max(20,+$('#bpm').value||90),mpd=60000/bpm/12,h=hands();
@@ -915,7 +935,7 @@ function engineStart(){
   const ioi=(isFinite(mi)?mi:12)*mpd,win=clamp(ioi*.5,45,170),total=Math.max(...notes.map(n=>n.t+n.d));
   const byT=new Map();notes.forEach(n=>{const k=n.t.toFixed(3);if(!byT.has(k))byT.set(k,[]);byT.get(k).push(n)});
   E={on:true,notes,mpd,win,ioi,bpm,total,byT,t0:now()+4*12*mpd+200,beat:0,beats:Math.ceil(total/12),pi:0,mi:0,wrong:[],held:new Map(),lat:+$('#tlat').value||0,pedal:false,h,nextTs:null,started:false};
-  stats.ok=stats.bad=0;paintStats();setGo('Stop');$('#res').hidden=true;
+  if(!keep)stats.ok=stats.bad=0;paintStats();setGo('Stop');$('#res').hidden=true;
   E.nextTs=peekNext();say('Count-in: 4 beats',4*12*mpd);
   E.raf=requestAnimationFrame(tick);
 }
@@ -942,7 +962,9 @@ function engineOff(m,ts){const n=E.held.get(m);if(n&&n.hit){n.hit.off=ts-E.lat;E
 function engineStop(){E.on=false;cancelAnimationFrame(E.raf);setGo('Start');targets.clear();paintTargets()}
 function engineFinish(){
   const T=now();for(const n of E.notes)if(n.hit&&n.hit.off==null)n.hit.off=T-E.lat;
-  engineStop();const r=analyze();lastReport=r;$('#lastres').hidden=false;saveRun(r);showReport(r);
+  engineStop();const r=analyze();lastReport=r;$('#lastres').hidden=false;saveRun(r);
+  if(cur?.drill){const keep={ok:stats.ok,bad:stats.bad};loadDrill(false).then(()=>{stats.ok=keep.ok;stats.bad=keep.bad;engineStart(true)});return}
+  showReport(r);
 }
 
 /* ---------- analysis ---------- */
@@ -1095,8 +1117,8 @@ $('#tcal').onclick=()=>{
 
 /* ---------- view, zoom, focus ---------- */
 let zoom=store.get('zoom',1);
-function setZoom(z){zoom=Math.max(.5,Math.min(2.5,Math.round(z*10)/10));store.set('zoom',zoom);if(osmd&&ready){osmd.zoom=zoom;osmd.render();osmd.cursor.show();osmd.cursor.update();follow()}}
-$('#zin').onclick=()=>setZoom(zoom+.1);$('#zout').onclick=()=>setZoom(zoom-.1);
+function setZoom(d){if(flow){flowAdj=clamp(Math.round((flowAdj+d)*10)/10,.6,1.6);store.set('flowAdj',flowAdj)}else{zoom=clamp(Math.round((zoom+d)*10)/10,.5,2.5);store.set('zoom',zoom)}if(osmd&&ready)paint()}
+$('#zin').onclick=()=>setZoom(.1);$('#zout').onclick=()=>setZoom(-.1);
 let lock=null;async function wake(){try{if(navigator.wakeLock&&!lock){lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>lock=null)}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('.app').classList.contains('focus'))wake()});
 $('#focus').onclick=()=>{$('.app').classList.add('focus');wake();say('Tap Controls (top right) to bring the buttons back.')};
@@ -1108,15 +1130,14 @@ function view(v){
   $('#pager').style.display=v==='pages'?'flex':'none';
   $$(CTRL).forEach(el=>el.disabled=v!=='osmd');
 }
-async function loadXML(data,name,ex){
-  stop();view('osmd');ready=false;cur=ex||null;say('Engraving '+name+'…',0);
+async function loadXML(data,name,ex,quiet){
+  stop();view('osmd');ready=false;cur=ex||null;if(!quiet)say('Engraving '+name+'…',0);
   try{
     if(!osmd)osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#osmd'),{autoResize:false,backend:'svg',autoBeam:true,drawTitle:true,followCursor:false,cursorsOptions:[{type:0,color:'#E4007C',alpha:.3,follow:false}]});
-    osmd.setOptions({drawTitle:!ex,drawSubtitle:!ex,drawComposer:!ex,drawPartNames:!ex,autoBeam:true});
-    await osmd.load(data);osmd.zoom=zoom;osmd.render();osmd.cursor.show();lastW=$('#osmd').clientWidth;ready=true;
+    await osmd.load(data);st.scrollLeft=0;st.scrollTop=0;paint();ready=true;
     if(!ex){const t=osmd.Sheet.DefaultStartTempoInBpm;if(t>0&&!store.get('bpmTouched',false))$('#bpm').value=Math.round(t)}
     $$(CTRL).forEach(el=>el.disabled=false);
-    stats.ok=stats.bad=0;restart();st.scrollTop=0;if(!ex)say(name+' loaded. Press Start, or just play.');
+    stats.ok=stats.bad=0;restart();if(!ex)say(name+' loaded. Press Start, or just play.');else if(quiet)$('#msg').classList.remove('show');
   }catch(e){view('empty');say('Could not read that MusicXML file: '+(e.message||e),6000);console.error(e)}
 }
 $('#bpm').addEventListener('input',()=>store.set('bpmTouched',true));
@@ -1171,6 +1192,60 @@ function sampleXML(){
   return `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><work><work-title>Ode to Joy (sample)</work-title></work><identification><creator type="composer">L. van Beethoven</creator></identification><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">${ms}</part></score-partwise>`;
 }
 $('#sample').onclick=()=>{audio();loadXML(sampleXML(),'Sample')};
+/* ---------- flow view (one line, right to left) ---------- */
+let flow=store.get('flow',innerWidth<900||innerHeight<600),flowAdj=store.get('flowAdj',1);
+function applyFlow(){$('.app').classList.toggle('flow',flow);$('#flowbtn').textContent=flow?'Page view':'Flow view'}
+applyFlow();
+$('#flowbtn').onclick=()=>{flow=!flow;store.set('flow',flow);applyFlow();if(osmd&&ready){st.scrollLeft=0;st.scrollTop=0;paint()}};
+function paint(){
+  const ex=!!cur;
+  osmd.setOptions({renderSingleHorizontalStaffline:flow,drawTitle:!ex&&!flow,drawSubtitle:!ex&&!flow,drawComposer:!ex&&!flow,drawPartNames:!ex&&!flow});
+  osmd.zoom=flow?(paint.fz||1):zoom;osmd.render();
+  if(flow){const svg=$('#osmd svg'),h=svg?svg.getBoundingClientRect().height:0,want=st.clientHeight-12;
+    if(h>0&&want>60){const nz=clamp(osmd.zoom*want/h*flowAdj,.45,2.4);if(Math.abs(nz-osmd.zoom)/osmd.zoom>.04){osmd.zoom=nz;osmd.render()}paint.fz=osmd.zoom/flowAdj}}
+  osmd.cursor.show();osmd.cursor.update();lastW=st.clientWidth;lastH=st.clientHeight;buildClefCol();follow();
+}
+function buildClefCol(){
+  $('#clefcol')?.remove();if(!flow)return;
+  const svg=$('#osmd svg'),m0=osmd.GraphicSheet?.MeasureList?.[0]?.find(Boolean);if(!svg||!m0)return;
+  const se=m0.staffEntries?.[0],u=10*osmd.zoom;
+  const x=se?(se.PositionAndShape.AbsolutePosition.x-1.2)*u:(m0.PositionAndShape.AbsolutePosition.x+m0.beginInstructionsWidth)*u;
+  const c=document.createElement('div');c.id='clefcol';c.className='clefcol';c.style.width=Math.max(20,x)+'px';c.style.top=(svg.getBoundingClientRect().top-$('#osmd').getBoundingClientRect().top)+'px';c.style.height=svg.getBoundingClientRect().height+'px';
+  c.appendChild(svg.cloneNode(true));$('#osmd').appendChild(c);moveClefCol();
+}
+function moveClefCol(){const c=$('#clefcol');if(!c)return;c.style.transform=`translateX(${st.scrollLeft}px)`;c.style.visibility=st.scrollLeft>6?'visible':'hidden'}
+st.addEventListener('scroll',moveClefCol,{passive:true});
+/* ---------- endless reading drill ---------- */
+let DRILL={rt:[],t:0,last:{}};
+const DRR={G:{staff:[64,77],ledger:[57,84]},F:{staff:[43,57],ledger:[36,64]}};
+const readDrill=()=>({clef:$('#dclef').value,tex:$('#dtex').value,range:$('#drange').value,acc:+$('#dacc').value,key:$('#dkey').value,len:+$('#dlen').value});
+['#dclef','#dtex','#drange','#dacc','#dkey','#dlen'].forEach(s=>{const v=store.get('d'+s.slice(2),null);if(v!=null)$(s).value=v;$(s).onchange=e=>store.set('d'+s.slice(2),e.target.value)});
+function drillNote(k,clef,o){
+  const [lo,hi]=DRR[clef][o.range],kind=k.mode==='major'?'major':'nat',c=[];
+  for(let i=-35;i<45;i++){const p=deg(k,i,kind,3);if(p.m>=lo&&p.m<=hi)c.push(p)}
+  let p;for(let t=0;t<20;t++){p={...c[Math.floor(Math.random()*c.length)]};
+    if(o.acc&&Math.random()<o.acc){const d=Math.random()<.5?1:-1,na=p.a+d,nm=p.m+d;if(na>=-1&&na<=1&&(BLACK.includes(nm%12)||na===0))p={...p,a:na,m:nm}}
+    if(p.m!==DRILL.last[clef])break}
+  DRILL.last[clef]=p.m;return p;
+}
+function drillChunk(o,k){
+  const R=[],L=[],n=12*48/o.len;
+  for(let i=0;i<n;i++){
+    if(o.clef==='both'&&o.tex==='together'){R.push(ev([drillNote(k,'G',o)],o.len,'R'));L.push(ev([drillNote(k,'F',o)],o.len,'L'))}
+    else{const c=o.clef==='both'?(Math.random()<.5?'G':'F'):o.clef;if(c==='G'){R.push(ev([drillNote(k,'G',o)],o.len,'R'));L.push(rest(o.len))}else{L.push(ev([drillNote(k,'F',o)],o.len,'L'));R.push(rest(o.len))}}}
+  return [S(1,1,R),S(2,5,L)];
+}
+async function loadDrill(first){
+  const o=readDrill(),prev=cur?.drill?cur.k:null;
+  const k=o.key==='c'?KEYS[0]:o.key==='sel'?KEYS[+$('#xkey').value]:(first||!prev?KEYS[Math.floor(Math.random()*KEYS.length)]:KEYS.filter(x=>x!==prev)[Math.floor(Math.random()*23)]);
+  const streams=drillChunk(o,k),title=`Reading drill · ${k.label}`,keep={ok:stats.ok,bad:stats.bad};
+  await loadXML(buildXML(title,k,streams),title,{title,id:'drill',timeline:timelineOf(streams),drill:true,k,bpm:+$('#bpm').value},!first);
+  if(!first){stats.ok=keep.ok;stats.bad=keep.bad;paintStats()}
+}
+$('#dgo').onclick=async()=>{audio();DRILL={rt:[],t:0,last:{}};$('#drawer').hidden=true;$('#metro').checked=true;if(mode==='listen')setMode('wait');
+  await loadDrill(true);
+  say(mode==='wait'?'Reading drill: play each pink note. It waits for you, forever.':`Reading drill at ${$('#bpm').value} BPM: press Start or tap the soft pedal.`,5000)};
+
 /* ---------- guide ---------- */
 const COACH={
   parallel:{r:'Both staves play the same notes an octave apart. Numbers are fingers: only the thumbs (1) and the start are marked, the fingers in between follow in order. Group the notes by the beams: one beamed group per click.',h:'Prepare the thumb early: it travels under the palm while 2 and 3 play, so it is already over its key. Let the elbow drift sideways in the direction of travel; keep the wrist straight. On the way down, 3 or 4 crosses over the thumb with a small lift.'},
