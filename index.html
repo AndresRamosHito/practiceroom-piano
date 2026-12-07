@@ -93,7 +93,7 @@ button:disabled{opacity:.45;cursor:default}
 .form label,.tset label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
 .form label.wide{grid-column:1/-1}
 .form label[hidden]{display:none}
-.form select,.tset select,.tset input{width:100%;border-radius:12px}
+.form select,.form input,.tset select,.tset input{width:100%;border-radius:12px}
 .xdesc{font-size:15px;color:var(--muted);margin:12px 0;min-height:3em}
 .xdesc b{color:var(--text)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -281,6 +281,16 @@ button:disabled{opacity:.45;cursor:default}
   </div>
   <p class="xdesc" id="xdesc"></p>
   <button id="xgo" class="primary">Load exercise</button>
+  <h3>Repertoire</h3>
+  <div class="form">
+    <label class="wide">Piece<select id="ppiece"></select></label>
+    <label class="wide">Section<select id="psec"></select></label>
+    <label>From bar<input id="pfrom" type="number" min="1" inputmode="numeric"></label>
+    <label>To bar<input id="pto" type="number" min="1" inputmode="numeric"></label>
+  </div>
+  <p class="xdesc">Learn it in sections. <b>Hands</b> can also be set to a single voice (soprano, alto or bass) while the app plays the others. The report tracks your best clean tempo for every section.</p>
+  <button id="pgo" class="primary">Load piece</button>
+  <p class="note" id="pcredit"></p>
   <h3>Reading drill (endless)</h3>
   <div class="form">
     <label>Staves<select id="dclef"><option value="both">Both clefs</option><option value="G">Treble only</option><option value="F">Bass only</option></select></label>
@@ -841,7 +851,7 @@ function readPos(){
     const len=n.Length.RealValue;if(len>0&&len<min)min=len;
     if(n.isRest())continue;if(n.NoteTie&&n.NoteTie.StartNote!==n)continue;
     const it={m:n.halfTone+12,len},s=n.ParentStaff?.idInMusicSheet??0;
-    const mine=h==='both'||(h==='right'&&s===0)||(h==='left'&&s>0);
+    const vid=n.ParentVoiceEntry?.ParentVoice?.VoiceId,mine=h[0]==='v'?vid===+h.slice(1):h==='both'||(h==='right'&&s===0)||(h==='left'&&s>0);
     out.all.push(it);(mine?out.mine:out.other).push(it);
   }
   if(isFinite(min))out.len=min;return out;
@@ -929,7 +939,7 @@ function engineStart(keep){
   stop();osmd.cursor.reset();
   const tl=cur?.timeline||scoreTimeline();if(!tl.length){say('Nothing to play in this score.');return}
   const bpm=Math.max(20,+$('#bpm').value||90),mpd=60000/bpm/12,h=hands();
-  const mine=x=>h==='both'||x.hand==='B'||(h==='right'?x.hand==='R':x.hand==='L');
+  const mine=x=>h[0]==='v'?x.voice===+h.slice(1):(h==='both'||x.hand==='B'||(h==='right'?x.hand==='R':x.hand==='L'));
   const notes=tl.map(x=>({...x,mine:mine(x),hit:null,miss:false}));
   const tt=[...new Set(notes.filter(n=>n.mine).map(n=>n.t))].sort((a,b)=>a-b);let mi=Infinity;for(let i=1;i<tt.length;i++)mi=Math.min(mi,tt[i]-tt[i-1]);
   const ioi=(isFinite(mi)?mi:12)*mpd,win=clamp(ioi*.5,45,170),total=Math.max(...notes.map(n=>n.t+n.d));
@@ -1131,7 +1141,7 @@ function view(v){
   $$(CTRL).forEach(el=>el.disabled=v!=='osmd');
 }
 async function loadXML(data,name,ex,quiet){
-  stop();view('osmd');ready=false;cur=ex||null;if(!quiet)say('Engraving '+name+'…',0);
+  stop();view('osmd');ready=false;cur=ex||null;if(!quiet)say('Engraving '+name+'…',0);if(!ex?.piece&&$('#hands').options.length>3)setHandsOptions(null);
   try{
     if(!osmd)osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#osmd'),{autoResize:false,backend:'svg',autoBeam:true,drawTitle:true,followCursor:false,cursorsOptions:[{type:0,color:'#E4007C',alpha:.3,follow:false}]});
     await osmd.load(data);st.scrollLeft=0;st.scrollTop=0;paint();ready=true;
@@ -1199,7 +1209,7 @@ applyFlow();
 $('#flowbtn').onclick=()=>{flow=!flow;store.set('flow',flow);applyFlow();if(osmd&&ready){st.scrollLeft=0;st.scrollTop=0;paint()}};
 function paint(){
   const ex=!!cur;
-  osmd.setOptions({renderSingleHorizontalStaffline:flow,drawTitle:!ex&&!flow,drawSubtitle:!ex&&!flow,drawComposer:!ex&&!flow,drawPartNames:!ex&&!flow});
+  osmd.setOptions({autoBeam:!cur?.piece,renderSingleHorizontalStaffline:flow,drawTitle:!ex&&!flow,drawSubtitle:!ex&&!flow,drawComposer:!ex&&!flow,drawPartNames:!ex&&!flow});
   osmd.zoom=flow?(paint.fz||1):zoom;osmd.render();
   if(flow){const svg=$('#osmd svg'),h=svg?svg.getBoundingClientRect().height:0,want=st.clientHeight-12;
     if(h>0&&want>60){const nz=clamp(osmd.zoom*want/h*flowAdj,.45,2.4);if(Math.abs(nz-osmd.zoom)/osmd.zoom>.04){osmd.zoom=nz;osmd.render()}paint.fz=osmd.zoom/flowAdj}}
@@ -1233,7 +1243,7 @@ function drillChunk(o,k){
   for(let i=0;i<n;i++){
     if(o.clef==='both'&&o.tex==='together'){R.push(ev([drillNote(k,'G',o)],o.len,'R'));L.push(ev([drillNote(k,'F',o)],o.len,'L'))}
     else{const c=o.clef==='both'?(Math.random()<.5?'G':'F'):o.clef;if(c==='G'){R.push(ev([drillNote(k,'G',o)],o.len,'R'));L.push(rest(o.len))}else{L.push(ev([drillNote(k,'F',o)],o.len,'L'));R.push(rest(o.len))}}}
-  return [S(1,1,R),S(2,5,L)];
+  return [S(1,1,mergeRests(R)),S(2,5,mergeRests(L))];
 }
 async function loadDrill(first){
   const o=readDrill(),prev=cur?.drill?cur.k:null;
@@ -1245,6 +1255,97 @@ async function loadDrill(first){
 $('#dgo').onclick=async()=>{audio();DRILL={rt:[],t:0,last:{}};$('#drawer').hidden=true;$('#metro').checked=true;if(mode==='listen')setMode('wait');
   await loadDrill(true);
   say(mode==='wait'?'Reading drill: play each pink note. It waits for you, forever.':`Reading drill at ${$('#bpm').value} BPM: press Start or tap the soft pedal.`,5000)};
+
+/* ---------- repertoire ---------- */
+/* Bach, Fugue in C minor BWV 847 (WTC I/2). Note data converted from the Mutopia Project edition
+   (typeset by Urs Metzger after Edition Peters), CC BY-SA 4.0: https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1941 */
+const BWV847={"fifths":-3,"mode":"minor","voices":[{"v":1,"stem":"up","bars":[[[16,1,[],0,1]],[[16,1,[],0,1]],[[2,1,[],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[3,1,5]],0,0],[2,1,[[4,0,5]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[3,1,5]],0,0],[2,1,[[4,0,5]],0,0],[2,1,[[5,0,5]],0,0]],[[2,1,[[1,0,5]],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[3,1,5]],0,0],[2,1,[[4,0,5]],0,0],[2,1,[[5,0,5]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[1,0,5]],0,0],[4,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[0,0,5]],0,0]],[[2,1,[[6,-1,4]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,-1,4]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[2,1,[[3,0,5]],0,0],[2,1,[[5,0,4]],0,0]],[[2,1,[[6,-1,4]],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[3,0,5]],0,0],[2,1,[[4,0,5]],0,0],[2,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[4,1,[[3,0,5]],1,0]],[[2,1,[[3,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,-1,4]],0,0],[1,1,[[5,-1,4]],0,0],[1,1,[[4,0,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[5,-1,5]],0,0],[2,1,[[4,0,5]],0,0],[2,1,[[3,0,5]],0,0]],[[2,1,[[2,-1,5]],0,0],[2,1,[[1,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[3,0,5]],0,0],[2,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0],[2,1,[[6,0,4]],0,0]],[[2,1,[[0,0,5]],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[3,1,5]],0,0],[2,1,[[4,0,5]],0,0],[2,1,[[1,0,5]],0,0],[4,1,[[2,-1,5]],0,0],[2,1,[],0,0],[2,1,[[2,0,5]],0,0]],[[2,1,[[3,0,5]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[2,0,5]],0,0],[2,1,[[3,0,5]],0,0],[2,1,[[0,0,5]],0,0],[4,1,[[1,0,5]],0,0],[2,1,[],0,0],[2,1,[[1,0,5]],0,0]],[[2,1,[[2,-1,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[6,-1,4]],0,0],[2,1,[[0,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[3,0,5]],0,0]],[[2,1,[[6,-1,4]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[3,0,5]],0,0],[1,1,[[5,-1,4]],0,0],[1,1,[[6,-1,4]],0,0],[4,1,[[0,0,5]],0,0],[1,1,[[6,-1,4]],0,0],[1,1,[[5,-1,4]],0,0]],[[1,1,[[4,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[5,-1,4]],0,0],[1,1,[[6,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[5,0,5]],0,0]],[[1,1,[[6,-1,5]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[5,-1,4]],0,0],[1,1,[[6,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[2,0,5]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[5,0,5]],0,0],[1,1,[[6,0,5]],0,0]],[[2,1,[[0,0,6]],0,0],[1,1,[[6,0,5]],0,0],[1,1,[[5,0,5]],0,0],[1,1,[[4,0,5]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[1,0,5]],0,0],[2,1,[[0,0,5]],0,0]],[[2,1,[[6,-1,4]],0,0],[2,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[3,1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,0,4]],0,0],[2,1,[[3,1,4]],0,0]],[[2,1,[[4,0,4]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0],[2,1,[],0,0],[2,1,[],0,0],[1,1,[[2,0,5]],0,0],[1,1,[[1,0,5]],0,0],[2,1,[[2,0,5]],0,0],[2,1,[],0,0]],[[2,1,[],0,0],[1,1,[[3,1,5]],0,0],[1,1,[[2,0,5]],0,0],[2,1,[[3,1,5]],0,0],[2,1,[],0,0],[2,1,[],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[],0,0]],[[2,1,[],0,0],[1,1,[[5,0,4]],0,0],[1,1,[[4,0,4]],0,0],[2,1,[[5,0,4]],0,0],[2,1,[],0,0],[2,1,[],0,0],[1,1,[[6,0,4]],0,0],[1,1,[[5,0,4]],0,0],[2,1,[[6,0,4]],0,0],[2,1,[],0,0]],[[2,1,[],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0]],[[2,1,[[4,0,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0],[4,1,[[5,-1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0]],[[2,1,[[2,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[4,0,4]],0,0],[4,1,[[5,-1,4]],0,0],[2,1,[],0,0],[2,1,[[5,0,4]],0,0]],[[2,1,[[6,-1,4]],0,0],[1,1,[[6,-1,4]],0,0],[1,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],0,0],[2,1,[[3,0,4]],0,0],[4,1,[[4,0,4]],0,0],[2,1,[],0,0],[2,1,[[4,0,4]],1,0]],[[2,1,[[4,0,4]],0,0],[1,1,[[5,-1,4]],0,0],[1,1,[[6,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[5,-1,4]],0,0],[8,1,[[3,0,4]],1,0]],[[2,1,[[3,0,4]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[4,0,4]],0,0]],[[2,1,[[3,0,4]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[2,1,[[3,0,5]],0,0],[2,1,[[5,-1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,5]],0,0],[1,1,[[2,-1,5]],0,0],[1,1,[[1,0,5]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[1,1,[[5,0,4]],0,0],[1,1,[[4,0,4]],0,0]],[[2,1,[[0,0,5]],0,0],[2,1,[[3,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[1,0,5]],0,0],[2,1,[],0,0],[2,1,[[5,-1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[3,0,4]],0,0]],[[2,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[1,0,4]],0,0],[2,1,[[5,-1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[],0,0],[2,1,[[5,0,4]],0,0]],[[2,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[1,1,[[0,0,4]],0,0],[2,1,[[0,0,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[4,0,4]],0,0]],[[2,1,[[5,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[5,-1,4],[6,0,4],[1,0,5]],0,0],[2,1,[[4,0,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0]],[[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0],[4,1,[[5,-1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0],[8,1,[[2,0,4]],0,0]]]},{"v":2,"stem":"down","bars":[[[2,1,[],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0]],[[2,1,[[4,0,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[1,0,5]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0],[4,1,[[5,-1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0]],[[1,1,[[2,-1,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[1,1,[[5,0,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[2,1,[[0,0,4]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[1,0,5]],0,0],[2,1,[[0,0,5]],0,0]],[[2,1,[[6,-1,4]],0,0],[2,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[3,1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,0,4]],0,0],[2,1,[[3,1,4]],0,0]],[[4,1,[[4,0,4]],0,0],[1,1,[],0,0],[1,1,[[0,0,4]],0,0],[1,1,[[1,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0],[2,1,[[5,-1,4]],1,0],[1,1,[[5,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[3,0,4]],0,0]],[[1,1,[[4,0,4]],0,0],[1,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],1,0],[1,1,[[6,-1,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[5,-1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[2,1,[[1,0,4]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0]],[[4,1,[[0,0,5]],0,0],[4,1,[],0,0],[2,1,[],0,0],[2,1,[[3,0,5]],0,0],[2,1,[[2,-1,5]],0,0],[2,1,[[1,0,5]],0,0]],[[2,1,[],0,0],[2,1,[[5,-1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[1,0,4]],0,0]],[[4,1,[[4,0,4]],0,0],[2,1,[],0,0],[2,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[1,1,[[0,0,5]],0,0],[1,1,[[6,0,4]],0,0],[2,1,[[0,0,5]],0,0],[2,1,[[4,0,4]],0,0]],[[4,1,[[5,-1,4]],0,0],[2,1,[],0,0],[2,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],0,0],[1,1,[[6,-1,4]],0,0],[1,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],0,0],[2,1,[[3,0,4]],0,0]],[[4,1,[[4,0,4]],0,0],[2,1,[],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,-1,4]],0,0],[2,1,[[5,-1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[3,0,4]],0,0]],[[2,2,[],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[6,-1,3]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[],0,0],[1,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[3,0,3]],0,0]],[[2,2,[[6,-1,3]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[6,-1,3]],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[6,-1,3]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[3,0,3]],0,0],[2,2,[[2,-1,3]],0,0]],[[2,2,[[3,0,3]],0,0],[2,2,[[1,-1,4]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[6,-1,3]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[3,0,3]],0,0]],[[2,2,[[4,0,3]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[0,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,0,4]],0,0]],[[2,1,[[1,0,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[5,0,4]],0,0],[1,1,[[0,0,4]],0,0],[1,1,[[1,0,4]],0,0],[4,1,[[2,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[1,1,[[0,0,4]],0,0]],[[2,1,[[6,-1,3]],0,0],[2,1,[],0,0],[1,1,[],0,0],[1,1,[[1,0,4]],0,0],[1,1,[[2,0,4]],0,0],[1,1,[[3,1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],1,0],[1,1,[[6,-1,4]],0,0],[1,1,[[2,0,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[4,0,4]],0,0]],[[1,1,[[5,0,4]],0,0],[1,1,[[6,-1,4]],0,0],[2,1,[[0,0,5]],1,0],[1,1,[[0,0,5]],0,0],[1,1,[[3,1,4]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[5,0,4]],0,0],[2,1,[[6,-1,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[2,1,[[4,0,3]],0,0]],[[2,1,[[5,-1,3]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[5,0,3]],0,0],[2,1,[[6,-1,3]],0,0],[1,1,[[4,0,4]],0,0],[1,1,[[3,0,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[6,0,3]],0,0]],[[1,1,[[0,0,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[1,2,[[0,0,4]],0,0],[1,2,[[6,-1,3]],0,0],[1,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[2,2,[[3,0,3]],0,0],[2,1,[[5,-1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[3,0,4]],0,0]],[[2,1,[[2,-1,4]],0,0],[2,1,[[1,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[6,0,3]],0,0],[2,1,[[0,0,4]],0,0],[2,1,[[1,0,4]],0,0],[2,1,[[6,0,3]],0,0]],[[4,1,[[0,0,4]],0,0],[2,1,[],0,0],[2,1,[[2,0,4]],0,0],[2,1,[[3,0,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,0,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[0,0,4]],0,0]],[[4,1,[[1,0,4]],0,0],[2,1,[],0,0],[2,1,[[1,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[2,1,[[6,-1,3]],0,0]],[[8,1,[[0,0,4]],1,0],[2,1,[[0,0,4]],0,0],[1,1,[[1,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[3,0,4]],0,0],[1,1,[[1,0,4]],0,0]],[[2,1,[[6,0,3]],0,0],[2,1,[],0,0],[2,1,[],0,0],[2,1,[[6,0,3]],0,0],[2,1,[[0,0,4]],0,0],[2,1,[],0,0],[2,1,[],0,0],[2,1,[[2,-1,4]],0,0]],[[2,1,[[1,0,4]],0,0],[2,1,[],0,0],[2,1,[],0,0],[2,1,[[3,0,4]],1,0],[2,1,[[3,0,4]],0,0],[2,1,[],0,0],[2,1,[],0,0],[2,1,[[3,0,4]],0,0]],[[2,1,[[2,-1,4]],0,0],[2,1,[[5,-1,4]],0,0],[2,1,[[4,0,4]],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[2,1,[[1,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[2,1,[[3,0,4]],0,0]],[[2,1,[[6,0,3]],0,0],[2,1,[[0,0,4]],0,0],[2,1,[[1,0,4]],0,0],[2,1,[[6,0,3]],0,0],[2,1,[[6,0,3]],0,0],[2,1,[[0,0,4]],0,0],[2,1,[],0,0],[2,1,[[0,0,4]],0,0]],[[1,1,[[3,0,4]],0,0],[1,1,[[1,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[0,0,4]],1,0],[2,1,[[0,0,4]],0,0],[2,1,[[6,0,3]],0,0],[4,1,[[0,0,4]],0,0],[2,1,[],0,0],[2,1,[[2,0,4]],0,0]],[[4,1,[[3,0,4]],0,0],[2,1,[],0,0],[2,1,[[3,0,4]],0,0],[2,1,[[3,0,4]],0,0],[1,1,[[2,-1,4]],0,0],[1,1,[[1,0,4]],0,0],[2,1,[[2,-1,4]],0,0],[2,1,[[5,-1,4],[3,0,4]],0,0]],[[2,1,[[6,0,3],[1,0,4]],0,0],[2,1,[],0,0],[2,1,[[6,0,3],[1,0,4]],0,0],[2,1,[],0,0],[8,1,[[4,0,3],[0,0,4]],0,0]]]},{"v":5,"stem":"","bars":[[[16,2,[],0,1]],[[16,2,[],0,1]],[[16,2,[],0,1]],[[16,2,[],0,1]],[[16,2,[],0,1]],[[16,2,[],0,1]],[[2,2,[],0,0],[1,2,[[0,0,4]],0,0],[1,2,[[6,0,3]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[5,-1,3]],0,0],[1,2,[[0,0,4]],0,0],[1,2,[[6,0,3]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[1,0,4]],0,0]],[[2,2,[[4,0,3]],0,0],[1,2,[[0,0,4]],0,0],[1,2,[[6,0,3]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[1,0,4]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[4,0,3]],0,0],[4,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0]],[[1,2,[[2,-1,3]],0,0],[1,2,[[0,0,4]],0,0],[1,2,[[6,0,3]],0,0],[1,2,[[5,0,3]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[5,-1,2]],0,0],[1,2,[[4,0,2]],0,0]],[[1,2,[[3,0,2]],0,0],[1,2,[[6,-1,3]],0,0],[1,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[5,-1,2]],0,0],[1,2,[[4,0,2]],0,0],[1,2,[[3,0,2]],0,0]],[[1,2,[[2,-1,2]],0,0],[1,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,-1,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[2,2,[[5,-1,2]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[6,-1,3]],0,0],[2,2,[[5,-1,3]],0,0]],[[2,2,[[4,0,3]],0,0],[2,2,[[3,0,3]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[1,0,3]],0,0],[2,2,[[2,-1,3]],0,0],[2,2,[[3,0,3]],0,0],[2,2,[[1,0,3]],0,0]],[[2,2,[[2,-1,3]],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[3,0,3]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[2,-1,3]],0,0],[2,2,[[1,0,3]],0,0],[2,2,[[0,0,3]],0,0]],[[2,2,[[1,0,3]],0,0],[2,2,[[6,-1,3]],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[5,-1,3]],0,0],[2,2,[[3,0,3]],0,0],[2,2,[[2,-1,3]],0,0],[2,2,[[1,0,3]],0,0]],[[2,2,[[2,-1,3]],0,0],[2,2,[],0,0],[4,2,[],0,0],[2,2,[],0,0],[2,2,[[0,0,3]],0,0],[2,2,[[6,-1,2]],0,0],[2,2,[[5,0,2]],0,0]],[[2,2,[],0,0],[2,2,[[2,-1,3]],0,0],[2,2,[[1,0,3]],0,0],[2,2,[[0,0,3]],0,0],[2,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[2,2,[[0,0,3]],0,0],[2,2,[[1,0,3]],0,0]],[[2,2,[[4,0,2]],0,0],[1,2,[[6,-1,3]],0,0],[1,2,[[5,0,3]],0,0],[2,2,[[6,-1,3]],0,0],[2,2,[[1,0,3]],0,0],[2,2,[[2,-1,3]],0,0],[1,2,[[0,0,4]],0,0],[1,2,[[6,-1,3]],0,0],[2,2,[[0,0,4]],0,0],[2,2,[[2,0,3]],0,0]],[[2,2,[[3,0,3]],0,0],[1,2,[[1,0,4]],0,0],[1,2,[[0,0,4]],0,0],[2,2,[[1,0,4]],0,0],[2,2,[[3,1,3]],0,0],[4,2,[[4,0,3]],0,0],[1,2,[],0,0],[1,2,[[4,0,2]],0,0],[1,2,[[5,0,2]],0,0],[1,2,[[6,0,2]],0,0]],[[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0],[2,2,[[2,-1,3]],1,0],[1,2,[[2,-1,3]],0,0],[1,2,[[5,0,2]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[2,2,[[3,0,3]],1,0],[1,2,[[3,0,3]],0,0],[1,2,[[6,0,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0]],[[2,2,[[2,-1,3]],0,0],[2,2,[],0,0],[2,2,[],0,0],[2,2,[[2,0,3]],0,0],[2,2,[[3,0,3]],0,0],[2,2,[[3,0,2]],0,0],[2,2,[[2,-1,2]],0,0],[2,2,[[1,0,2]],0,0]],[[2,2,[],0,0],[2,2,[[5,-1,2]],0,0],[2,2,[[4,0,2]],0,0],[2,2,[[3,0,2]],0,0],[2,2,[[4,0,2]],0,0],[1,2,[[3,0,2]],0,0],[1,2,[[2,-1,2]],0,0],[2,2,[[3,0,2]],0,0],[2,2,[[4,0,2]],0,0]],[[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[5,-1,2]],0,0],[1,2,[[4,0,2]],0,0],[1,2,[[3,0,2]],0,0],[1,2,[[6,-1,3]],0,0],[1,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0]],[[1,2,[[6,-1,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[5,-1,2]],0,0],[1,2,[[4,0,2]],0,0],[1,2,[[3,0,2]],0,0],[1,2,[[2,-1,2]],0,0],[1,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0]],[[1,2,[[5,-1,2]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,-1,2]],0,0],[1,2,[[5,-1,2]],0,0],[1,2,[[4,0,2]],0,0],[1,2,[[3,0,2]],0,0],[1,2,[[2,-1,2]],0,0],[1,2,[[1,0,2]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,0,2]],0,0],[1,2,[[5,0,2]],0,0]],[[4,2,[[4,0,2]],0,0],[4,2,[],0,0],[1,2,[],0,0],[1,2,[[4,0,2]],0,0],[1,2,[[5,0,2]],0,0],[1,2,[[6,0,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[3,0,3]],0,0]],[[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[5,-1,3]],0,0],[1,2,[[4,0,3]],0,0],[1,2,[[3,0,3]],0,0],[1,2,[[2,-1,3]],0,0],[1,2,[[1,0,3]],0,0],[1,2,[[0,0,3]],0,0],[2,2,[[6,0,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,0,2]],0,0],[2,2,[[0,0,3]],0,0],[2,2,[[4,0,2]],0,0]],[[2,2,[[5,-1,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,0,2]],0,0],[2,2,[[0,0,3]],0,0],[2,2,[[1,0,3]],0,0],[2,2,[[4,0,2]],0,0],[1,2,[[0,0,3]],0,0],[1,2,[[6,0,2]],0,0],[2,2,[[0,0,3]],0,0],[2,2,[[1,0,3]],0,0]],[[1,2,[[3,0,2]],0,0],[1,2,[[4,0,2]],0,0],[4,2,[[5,-1,2]],0,0],[1,2,[[4,0,2]],0,0],[1,2,[[3,0,2]],0,0],[4,2,[[2,-1,2]],0,0],[2,2,[],0,0],[2,2,[[2,-1,3]],0,0]],[[2,2,[[1,0,3]],0,0],[2,2,[[0,0,3]],0,0],[2,2,[[4,0,3]],0,0],[2,2,[[4,0,2]],0,0],[8,2,[[0,0,2],[0,0,3]],1,0]],[[16,2,[[0,0,2],[0,0,3]],1,0]],[[16,2,[[0,0,2],[0,0,3]],0,0]]]}]};
+const PIECES={bwv847:{title:'Bach · Fugue in C minor, BWV 847',short:'BWV 847 fugue',data:BWV847,entries:[[2, 2], [1, 34], [5, 98], [1, 162], [2, 226], [1, 306], [5, 410]],bars:31,bpm:46,target:76,
+  voices:[[1,'Soprano'],[2,'Alto'],[5,'Bass']],
+  sections:[[1,31,'Whole fugue'],[1,2,'The subject (alto, bars 1–2)'],[1,8,'Bars 1–8: the three opening entries'],[9,14,'Bars 9–14'],[15,20,'Bars 15–20'],[20,26,'Bars 20–26'],[26,31,'Bars 26–31: the ending']],
+  credit:'Score: Mutopia Project, typeset by Urs Metzger after Edition Peters. CC BY-SA 4.0.'}};
+const VNAME={1:'soprano',2:'alto',5:'bass'};
+function pieceXML(P,from,to){
+  const D=P.data,T={16:['whole',0],12:['half',1],8:['half',0],6:['quarter',1],4:['quarter',0],3:['eighth',1],2:['eighth',0],1:['16th',0]},open={};
+  const attr=`<attributes><divisions>4</divisions><key><fifths>${D.fifths}</fifths><mode>${D.mode}</mode></key><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>`;
+  let x='';
+  for(let b=from;b<=to;b++){x+=`<measure number="${b}">${b===from?attr:''}`;
+    D.voices.forEach((V,vi)=>{if(vi)x+='<backup><duration>16</duration></backup>';const bar=V.bars[b-1],bm=beams(bar);
+      bar.forEach((e,ei)=>{const [d,staff,ps,tie,mr]=e,ty=T[d],te=!!open[V.v],ts=!!tie&&!(b===to&&ei===bar.length-1),vt=`<voice>${V.v}</voice><type>${ty[0]}</type>${ty[1]?'<dot/>':''}`;
+        if(!ps.length){x+=`<note><rest${mr?' measure="yes"':''}/><duration>${d}</duration>${vt}<staff>${staff}</staff></note>`;open[V.v]=false;return}
+        x+=ps.map((p,i)=>`<note>${i?'<chord/>':''}<pitch><step>${'CDEFGAB'[p[0]]}</step>${p[1]?`<alter>${p[1]}</alter>`:''}<octave>${p[2]}</octave></pitch><duration>${d}</duration>${te?'<tie type="stop"/>':''}${ts?'<tie type="start"/>':''}${vt}${V.stem?`<stem>${V.stem}</stem>`:''}<staff>${staff}</staff>${i?'':bm[ei]}${te||ts?`<notations>${te?'<tied type="stop"/>':''}${ts?'<tied type="start"/>':''}</notations>`:''}</note>`).join('');
+        open[V.v]=ts})});
+    x+='</measure>'}
+  return `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><work><work-title>${esc(P.title)}</work-title></work><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">${x}</part></score-partwise>`;
+}
+function beams(bar){
+  const out=bar.map(()=>''),pos=[];let p=0;bar.forEach(e=>{pos.push(p);p+=e[0]});
+  let i=0;while(i<bar.length){const beat=Math.floor(pos[i]/4);const g=[];
+    while(i<bar.length&&bar[i][2].length&&bar[i][0]<=3&&Math.floor(pos[i]/4)===beat&&pos[i]+bar[i][0]<=beat*4+4){g.push(i);i++}
+    if(g.length>=2){g.forEach((k,j)=>{let b1=j===0?'begin':j===g.length-1?'end':'continue',b2='';
+        if(bar[k][0]===1){const pr=j>0&&bar[g[j-1]][0]===1,nx=j<g.length-1&&bar[g[j+1]][0]===1;b2=pr&&nx?'continue':nx?'begin':pr?'end':(j<g.length-1?'forward hook':'backward hook')}
+        out[k]=`<beam number="1">${b1}</beam>${b2?`<beam number="2">${b2}</beam>`:''}`})}
+    if(!g.length)i++}
+  return out;
+}
+function pieceTimeline(P,from,to){
+  const out=new Map(),base=(from-1)*16,ent=new Set(P.entries.map(([v,p])=>v+':'+p)),NATS=[0,2,4,5,7,9,11];
+  P.data.voices.forEach(V=>{let pos=0,tieOpen=false,subjEnd=-1;
+    V.bars.forEach((bar,bi)=>bar.forEach((e,ei)=>{const [d,staff,ps,tie]=e,b=bi+1;
+      if(ent.has(V.v+':'+pos))subjEnd=pos+32;
+      if(b===from&&ei===0)tieOpen=false;
+      if(b>=from&&b<=to&&ps.length&&!tieOpen)ps.forEach(p=>{const m=12*(p[2]+1)+NATS[p[0]]+p[1],t=(pos-base)*3,key=t+':'+m,hand=staff===1?'R':'L',ex=out.get(key);
+        if(ex){if(ex.hand!==hand)ex.hand='B'}else out.set(key,{t,m,hand,voice:V.v,d:d*3,role:pos<subjEnd?'subject':'counter',art:''})});
+      tieOpen=!!tie&&ps.length>0;pos+=d}))});
+  return [...out.values()].sort((a,b)=>a.t-b.t||a.m-b.m);
+}
+const HANDS_STD=[['both','Both'],['right','Right (other plays)'],['left','Left (other plays)']];
+function setHandsOptions(P){const cur0=$('#hands').value,opts=HANDS_STD.concat(P?P.voices.map(([v,n])=>['v'+v,`${n} only (app plays the rest)`]):[]);
+  $('#hands').innerHTML=opts.map(([v,l])=>opt(v,l)).join('');$('#hands').value=opts.some(o=>o[0]===cur0)?cur0:'both';store.set('hands',$('#hands').value)}
+async function loadPiece(id,from,to){
+  const P=PIECES[id];from=clamp(+from||1,1,P.bars);to=clamp(+to||P.bars,from,P.bars);
+  const title=`${P.short} · bars ${from}–${to}`,pid=`${id}.${from}-${to}`,best=store.get('hist',{})[pid]?.best;
+  $('#bpm').value=best||P.bpm;$('#metro').checked=true;$('#drawer').hidden=true;
+  await loadXML(pieceXML(P,from,to),title,{title,id:pid,timeline:pieceTimeline(P,from,to),piece:id,from,to,bpm:P.bpm});
+  setHandsOptions(P);if(mode==='listen')setMode('wait');else if(ready&&mode==='wait')arrive();
+  say(`${title}. ${mode==='wait'?'Play the pink notes; it waits for you.':'Press Start or tap the soft pedal.'}`,5000);
+}
+function fillSections(){const P=PIECES[$('#ppiece').value];$('#psec').innerHTML=P.sections.map(([a,b,l],i)=>opt(i,l)).join('')+opt('c','Custom bars');
+  $('#pcredit').textContent=P.credit;secPick()}
+function secPick(){const P=PIECES[$('#ppiece').value],v=$('#psec').value;if(v!=='c'){const [a,b]=P.sections[+v];$('#pfrom').value=a;$('#pto').value=b}}
+$('#ppiece').innerHTML=Object.entries(PIECES).map(([k,P])=>opt(k,P.title)).join('');$('#ppiece').onchange=fillSections;$('#psec').onchange=secPick;
+['#pfrom','#pto'].forEach(s=>$(s).oninput=()=>$('#psec').value='c');fillSections();
+$('#pgo').onclick=()=>{audio();routine=null;loadPiece($('#ppiece').value,$('#pfrom').value,$('#pto').value)};
+function mergeRests(a){const out=[];let pos=0,i=0;while(i<a.length){const e=a[i];if(e.n.length){out.push(e);pos+=e.d;i++;continue}
+  let L=0;while(i<a.length&&!a[i].n.length){L+=a[i].d;i++}
+  while(L>0){const d=[48,24,12,6,3].find(x=>x<=L&&pos%x===0)||L;out.push(rest(d));pos+=d;L-=d}}return out}
+
+function pieceGuide(g){
+  const P=PIECES[cur.piece],ents=P.entries.map(([v,p])=>{const b=Math.floor(p/16)+1,beat=(p%16)/4+1;return {v,b,beat}});
+  const inSec=ents.filter(e=>e.b>=cur.from&&e.b<=cur.to);
+  const steps=[
+    ['Learn the subject','Bars 1–2, alto only, Wait for me. Sing it, then play it until you can play it without the score. Every entry below is this tune.','v2,wait,0,1-2'],
+    ['Each voice alone','In your section, play the soprano, then the alto, then the bass, while the app plays the other two. You learn how each line moves.','v1,wait,0'],
+    ['Hands separately','Right hand, then left hand, Wait for me. Where the alto moves to the bass staff, your left hand plays it.','right,wait,0'],
+    ['Hands together, no clock','Wait for me, both hands, until you can play the section without stopping to think.','both,wait,0'],
+    [`Slow test at ${P.bpm} BPM`,`Test at tempo. Watch the Subject above counter tile when your section contains an entry. A common performance tempo is around ${P.target} BPM; get there over weeks, not days.`,'both,tempo,1'],
+    ['Join the sections','When two neighbouring sections are clean at the same tempo, load them together (Custom bars) and test the join.',null]];
+  g.innerHTML=`<h3>${esc(P.title)} <span class="mn">· bars ${cur.from}–${cur.to}</span></h3>
+   <p>A three-voice fugue from Book I of the Well-Tempered Clavier: 31 bars in C minor. One short tune, the <b>subject</b>, is passed between the voices; between entries come freer passages (episodes) built from pieces of it.</p>
+   <div class="two">
+     <div class="card"><h4>How to read it</h4><p>Three voices on two staves. <b>Soprano</b>: treble staff, stems up. <b>Alto</b>: treble staff, stems down; in bars 12–15 and 20 it drops onto the bass staff and the <b>left hand</b> takes it. <b>Bass</b>: bass staff. Three flats in the key signature (C minor); the B♮ you see everywhere is the leading note.</p></div>
+     <div class="card"><h4>How to move your hands</h4><p>The subject's 16th-note pairs (C–B–C) are light, from the fingers, close to the keys. Play the 8ths slightly detached but perfectly even. Where one hand holds two voices, keep the longer note down with a relaxed finger while the other voice moves. No sustain pedal: clarity comes from the fingers.</p></div>
+   </div>
+   <h4>Where the subject enters</h4>
+   <ul>${ents.map(e=>`<li${e.b>=cur.from&&e.b<=cur.to?' style="font-weight:700"':''}>Bar ${e.b}${e.beat!==1.5?` (beat ${e.beat})`:''}: ${VNAME[e.v]}</li>`).join('')}<li>Bars 29–31: a last statement in the soprano over a long C in the bass.</li></ul>
+   <p class="mn">${inSec.length?`Your section has ${inSec.length} entr${inSec.length>1?'ies':'y'} (in bold). Each should sound a little above the voices around it.`:'Your section has no full entry: it is an episode, so keep the voices balanced.'}</p>
+   <h3>Practice plan</h3><ol class="steps">${steps.map(([a,b,s],i)=>`<li><span><b>${esc(a)}</b>${esc(b)}</span>${s?`<button class="btn${i===0?' primary':''}" data-pplan="${s}">Set up</button>`:''}</li>`).join('')}</ol>
+   <p class="mn">Best clean tempo for this section: ${store.get('hist',{})[cur.id]?.best||'none yet'}. ${esc(P.credit)}</p>`;
+  $$('[data-pplan]').forEach(b=>b.onclick=async()=>{const [h,m,f,sec]=b.dataset.pplan.split(',');$('#guide').hidden=true;
+    if(sec){const [a,c]=sec.split('-');await loadPiece(cur.piece,a,c)}
+    $('#hands').value=h;store.set('hands',h);if(+f){$('#bpm').value=PIECES[cur.piece].bpm}setMode(m);
+    say(m==='wait'?'Play the pink notes; the music waits for you.':'Press Start or tap the soft pedal.',4000)});
+}
 
 /* ---------- guide ---------- */
 const COACH={
@@ -1284,6 +1385,8 @@ $('#rguide').onclick=()=>openGuide('ex');
 function renderExGuide(){
   const g=$('#gex');
   if(!cur){g.innerHTML='<p class="lead">Load a technique exercise (Technique button) and this page will explain how to read it, how to move your hands, and give you a step-by-step plan. Meanwhile, start with <b>Reading notation</b> or <b>Tempo practice</b>.</p>';return}
+  if(cur.piece){pieceGuide(g);return}
+  if(cur.drill){g.innerHTML='<p class="lead">The reading drill is endless random notes. Look at each note, name it in your head, then find it. Speed comes from recognising <b>landmarks</b> (middle C, the treble G line, the bass F line) and reading the distance from them. See <b>Reading notation</b> for the note names.</p>';return}
   const it=EX[cur.cat].items[cur.item],c=COACH[cur.item]||{},hs=new Set(cur.timeline.map(n=>n.hand)),hasR=hs.has('R')||hs.has('B'),hasL=hs.has('L')||hs.has('B'),t=cur.bpm;
   const steps=[['Read it first (30 seconds)','Find the key, the first note of each hand, the pattern, and where the thumb passes. Don\'t play yet.',null]];
   if(hasR&&hasL){steps.push(['Right hand alone, no clock','Wait for me mode: the app plays the left hand and waits for your right hand.',['right','wait',0]]);steps.push(['Left hand alone, no clock','Wait for me mode: the app plays the right hand.',['left','wait',0]])}
@@ -1349,7 +1452,7 @@ $('#trgo').onclick=()=>{audio();if(TR.on){trStop();return}TR.on=true;TR.ok=TR.ba
 $('#trshow').onclick=()=>{if(!TR.cur)return;$('#trfb').className='';$('#trfb').textContent=`It's ${TR.cur.name}`;flash(TR.cur.m,'target',1200);TR.streak=0;trStats()};
 ['#trclef','#trset','#tracc'].forEach(s=>$(s).onchange=()=>{if(TR.on)trNext()});
 
-window.__pr={EX,KEYS,ROUTINES,loadExercise,get E(){return E},get cur(){return cur},noteOn,noteOff,report:()=>lastReport};
+window.__pr={EX,KEYS,ROUTINES,loadExercise,loadPiece,get E(){return E},get cur(){return cur},noteOn,noteOff,report:()=>lastReport};
 
 view('empty');
 if(window.opensheetmusicdisplay)loadXML(sampleXML(),'Sample');
